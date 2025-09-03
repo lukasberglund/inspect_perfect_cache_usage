@@ -1,0 +1,53 @@
+stages:
+  - linting
+
+.base_ruff:
+  stage: linting
+  interruptible: true
+  image:
+    name: ghcr.io/astral-sh/ruff:0.11.12-alpine
+  before_script:
+    - apk add --no-cache git
+    - cd $CI_PROJECT_DIR
+    - ruff --version
+    - git --version
+
+Check Notebook Cleanliness:
+  stage: linting
+  interruptible: true
+  image:
+    name: python:3.12-bookworm
+  before_script:
+    - pip install "nbstripout>=0.8.0"
+  script:
+    - |
+      # Find all notebook files
+      notebooks=$(find . -name "*.ipynb" -not -path "*/\.*" -not -path "*/.git/*")
+
+      if [ -z "$notebooks" ]; then
+        echo "No notebooks found in repository"
+        exit 0
+      fi
+
+        echo "Checking notebook cleanliness with nbstripout --verify..."
+        echo "Notebooks to check:"
+        echo "$notebooks"
+
+
+      # Use the new --verify flag (exits 1 if notebooks would be modified, 0 if clean)
+      echo "$notebooks" | xargs nbstripout --verify
+
+      echo "✅ All notebooks are clean!"
+
+Ruff Check:
+  extends: .base_ruff
+  script:
+    - ruff check --output-format=gitlab > code-quality-report.json
+  artifacts:
+    reports:
+      codequality: $CI_PROJECT_DIR/code-quality-report.json
+
+Ruff Format:
+  extends: .base_ruff
+  script:
+    - ruff format --diff

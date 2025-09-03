@@ -1,9 +1,9 @@
 [project]
-name = "inspect_idealized_usage"
+name = "inspect_perfect_cache_usage"
 version = "1.0.0"
-description = "Hook for tracking idealized model usage, which assumes perfect caching."
+description = "Hook for tracking model usage assuming perfect caching."
 requires-python = ">=3.12"
 dependencies = ["inspect-ai"]
 
 [project.entry-points.inspect_ai]
-inspect_idealized_usage = "inspect_idealized_usage._registry"
+inspect_perfect_cache_usage = "inspect_perfect_cache_usage._registry"
