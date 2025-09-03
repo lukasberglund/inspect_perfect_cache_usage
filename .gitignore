@@ -1,0 +1,41 @@
+# python generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# venv
+.venv
+
+.env
+logs/
+chat-logs/
+
+.vscode
+
+# Large folder of plots that don't need to be checked in
+analysis/log-lens/output/
+.coverage
+evals/ccp-bench-geo/src/ccp_bench_geo/maps
+
+# Ruff
+.ruff_cache/
+
+# Credentials
+aws.yaml
+
+# data
+/data
+
+# pytest
+.pytest_cache/
+
+# R
+.RData
+.Rhistory
+
+CLAUDE.md
+
+gl-sast-report.json
