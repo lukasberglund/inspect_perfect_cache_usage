@@ -90,9 +90,12 @@ def main():
 
     # Generate test data
     key_vector = generate_key_vector(n=1000, max_val=200_000)
-
-    # Run benchmark
     benchmark_insertion(key_vector)
+    key_vector = generate_key_vector(n=10_000, max_val=200_000)
+    benchmark_insertion(key_vector)
+    key_vector = generate_key_vector(n=100_000, max_val=200_000)
+    benchmark_insertion(key_vector)
+    # Run benchmark
 
 
 if __name__ == "__main__":

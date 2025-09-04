@@ -1,3 +1,4 @@
+import hashlib
 import itertools
 from inspect_ai.hooks import Hooks, ModelUsageData, hooks
 from inspect_ai.log import ModelEvent, transcript
@@ -15,16 +16,12 @@ from inspect_ai.util import StoreModel
 import tiktoken
 import pygtrie
 
+# Number of tokens per chunk for hashing.
+# In my benchmark, Pygtrie uses 96 bytes per integer key, so setting this to 100 means we use ~1 byte per token.
+TOKEN_CHUNK_SIZE = 100
+
 # Encoding used by gpt-5
 tokenizer = tiktoken.get_encoding("o200k_base")
-
-
-def _get_trie_key(tokenized_input: list[int], chunk_size: int = 1000) -> tuple[int]:
-    # Compress key size by 1000x by splitting key into chunks and hashing them. This guarantees that we will be within 1000 tokens of correct hash amount
-    return tuple(
-        hash(tuple(tokenized_input[i : i + chunk_size]))
-        for i in range(0, len(tokenized_input), chunk_size)
-    )
 
 
 class ModelCacheTries(StoreModel):
@@ -35,8 +32,36 @@ class ModelCacheTries(StoreModel):
             self.tries[model] = pygtrie.Trie()
 
         trie = self.tries[model]
-        key = _get_trie_key(tokenized_input)
+        key = self._get_key(tokenized_input)
         trie[key] = True
+
+    def get_fraction_of_input_cached(
+        self, tokenized_input: list[int], model: str
+    ) -> float:
+        assert len(tokenized_input) > 0, "Tokenized input must not be empty"
+        if model not in self.tries:
+            return 0.0
+
+        key = self._get_key(tokenized_input)
+
+        return self._len_longest_prefix(key, model) / len(key)
+
+    def _get_key(
+        self, tokenized_input: list[int], chunk_size: int = TOKEN_CHUNK_SIZE
+    ) -> tuple[int]:
+        def hash(data: list[int], num_bytes=2):
+            # Convert to string representation and encode
+            data_str = str(data).encode("utf-8")
+            full_hash = hashlib.sha256(data_str).digest()
+            return full_hash[:num_bytes]
+
+        # Pygtrie is very memory-innefficient and slow, so we compress key size by 100x
+        # by splitting key into chunks and hashing them. This guarantees that we will be
+        # within 100 tokens of correct hash amount.
+        return tuple(
+            hash(tokenized_input[i : i + chunk_size])
+            for i in range(0, len(tokenized_input), chunk_size)
+        )
 
     def _len_longest_prefix(self, key: tuple[int], model: str) -> int:
         trie = self.tries[model]
@@ -50,25 +75,6 @@ class ModelCacheTries(StoreModel):
                 high = mid - 1
 
         return low
-
-    def get_fraction_of_input_cached(
-        self, tokenized_input: list[int], model: str
-    ) -> float:
-        assert len(tokenized_input) > 0, "Tokenized input must not be empty"
-        if model not in self.tries:
-            return 0.0
-
-        key = _get_trie_key(tokenized_input)
-        # print("\n key:", key)
-        # if len(key) == 9:
-        #     import pdb
-
-        #     pdb.set_trace()
-        # longest_prefix = trie.longest_prefix(key).key
-        # print(" longest_prefix:", longest_prefix)
-        # len_longest_prefix = len(longest_prefix) if longest_prefix is not None else 0
-
-        return self._len_longest_prefix(key, model) / len(key)
 
 
 class PerfectCacheUsage(StoreModel):
@@ -171,6 +177,12 @@ def tokenize_chat_message(message: ChatMessage) -> list[int]:
     description="Tracks perfect cache usage based on model inputs and outputs",
 )
 class PerfectCacheUsageHook(Hooks):
+    """Hook to track perfect cache usage based on model inputs and outputs.
+
+    Limitation: For performance reasons, we chunk the input into 100 token chunks and hash each chunk.
+    This means that we can be off by up to 100 tokens in our cache usage calculation.
+    """
+
     async def on_model_usage(self, data: ModelUsageData) -> None:
         ## Get current state from store
         sample_store = store()
