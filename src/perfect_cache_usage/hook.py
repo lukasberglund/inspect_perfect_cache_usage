@@ -1,4 +1,3 @@
-# TODO: possibly just include everything here
 import itertools
 from inspect_ai.hooks import Hooks, ModelUsageData, hooks
 from inspect_ai.log import ModelEvent, transcript
@@ -14,17 +13,56 @@ from inspect_ai.tool import ToolCall
 from inspect_ai.util import store
 from inspect_ai.util import StoreModel
 import tiktoken
+import datrie
 
-tokenizer = tiktoken.encoding_for_model("gpt-5")
+# Encoding used by gpt-5
+tokenizer = tiktoken.get_encoding("o200k_base")
+
+
+def _int_to_chr(num):
+    """
+    Convert an integer to a Unicode character.
+
+    Args:
+        num: Integer to convert (0 to 1048575)
+
+    Returns:
+        Single Unicode character
+    """
+    # Maximum valid: 0x10FFFF - 0x10000 = 0xFFFFF = 1,048,575
+    assert 0 <= num <= 1048575, f"Integer {num} out of range (0-1048575)"
+    return chr(0x10000 + num)
+
+
+def _get_trie_key(tokenized_input: list[int]) -> str:
+    # datrie only supports unicode characters, so we convert each integer token to unicode
+    return "".join(_int_to_chr(t) for t in tokenized_input)
 
 
 class CacheTries(StoreModel):
-    # TODO: trie for each model
     tries: dict[str, datrie.Trie] = {}
 
     def insert_model_input(self, tokenized_input: list[int], model: str) -> None:
         if model not in self.tries:
-            self.tries[model] = datrie.Trie()
+            self.tries[model] = datrie.Trie(
+                ranges=[(_int_to_chr(0), _int_to_chr(tokenizer.n_vocab))]
+            )
+
+        trie = self.tries[model]
+        key = _get_trie_key(tokenized_input)
+        trie[key] = True
+
+    def get_fraction_of_input_cached(
+        self, tokenized_input: list[int], model: str
+    ) -> float:
+        assert len(tokenized_input) > 0, "Tokenized input must not be empty"
+        if model not in self.tries:
+            return 0.0
+
+        trie = self.tries[model]
+        key = _get_trie_key(tokenized_input)
+
+        return len(trie.longest_prefix(key)) / len(key)
 
 
 class PerfectCacheUsage(StoreModel):
@@ -119,17 +157,10 @@ def tokenize_chat_message(message: ChatMessage) -> list[int]:
     return tokenized_role + tokenized_text + tokenized_tool_calls + tokenized_error
 
 
-def get_fraction_of_input_cached(
-    tokenized_input: list[int], cache_trie: CacheTries
-) -> float:
-    # Use model tokenizer if available, otherwise use a default tokenizer
-    pass
-
-
 @hooks(name="perfect_cache_usage_hook")
 class PerfectCacheUsageHook(Hooks):
     async def on_model_usage(self, data: ModelUsageData) -> None:
-        # Get current state from store
+        ## Get current state from store
         sample_store = store()
         cache_tries: CacheTries = sample_store.get("_cache_trie")
         current_perfect_cache_usage: PerfectCacheUsage = sample_store.get(
@@ -143,6 +174,8 @@ class PerfectCacheUsageHook(Hooks):
         input_tokenized = itertools.chain(
             *[tokenize_chat_message(m) for m in input_messages]
         )
+
+        ## Calculate tokens read from and written to perfect cache
         # If we use a proxy tokenizer, then calculating token fraction is better
         # because it avoid biasing the number of cached input tokens.
         #
@@ -153,12 +186,8 @@ class PerfectCacheUsageHook(Hooks):
         # that is cached (300/500 = 60%) and then apply that fraction to the actual input token count
         # (60% of 400 = 240 tokens cached).
         fraction_of_input_cached = cache_tries.get_fraction_of_input_cached(
-            input_tokenized
+            input_tokenized, model_output.model
         )
-        cache_tries.insert_model_input(input_tokenized, model_output.model)
-        sample_store.set("_cache_trie", cache_tries)
-
-        # Calculate new perfect cache usage
         cache_read_tokens = int(
             model_output.usage.input_tokens * fraction_of_input_cached
         )
@@ -168,6 +197,10 @@ class PerfectCacheUsageHook(Hooks):
             cache_write_tokens=cache_write_tokens,
             output_tokens=model_output.usage.output_tokens,
         )
+
+        ## Insert the input into the cache tries
+        cache_tries.insert_model_input(input_tokenized, model_output.model)
+        sample_store.set("_cache_trie", cache_tries)
 
         transcript().info(
             f"""
@@ -183,6 +216,7 @@ Perfect Cache Usage Updated
 """.strip()
         )
 
+        ## Store updated perfect cache usage
         sample_store.set(
             "perfect_cache_usage", current_perfect_cache_usage + new_perfect_cache_usage
         )

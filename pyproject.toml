@@ -1,5 +1,5 @@
 [project]
-name = "inspect_perfect_cache_usage"
+name = "perfect_cache_usage"
 version = "1.0.0"
 description = "Hook for tracking model usage assuming perfect caching."
 requires-python = ">=3.12"
@@ -7,7 +7,8 @@ dependencies = [
     "datrie>=0.8.3",
     "inspect-ai",
     "tiktoken>=0.11.0",
+    "tqdm>=4.67.1",
 ]
 
 [project.entry-points.inspect_ai]
-inspect_perfect_cache_usage = "inspect_perfect_cache_usage._registry"
+perfect_cache_usage = "perfect_cache_usage._registry"
