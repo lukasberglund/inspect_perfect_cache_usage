@@ -19,12 +19,12 @@ import pygtrie
 tokenizer = tiktoken.get_encoding("o200k_base")
 
 
-def _get_trie_key(tokenized_input: list[int], chunk_size: int = 1000) -> list[int]:
+def _get_trie_key(tokenized_input: list[int], chunk_size: int = 1000) -> tuple[int]:
     # Compress key size by 1000x by splitting key into chunks and hashing them. This guarantees that we will be within 1000 tokens of correct hash amount
-    return [
+    return tuple(
         hash(tuple(tokenized_input[i : i + chunk_size]))
         for i in range(0, len(tokenized_input), chunk_size)
-    ]
+    )
 
 
 class ModelCacheTries(StoreModel):
@@ -38,6 +38,19 @@ class ModelCacheTries(StoreModel):
         key = _get_trie_key(tokenized_input)
         trie[key] = True
 
+    def _len_longest_prefix(self, key: tuple[int], model: str) -> int:
+        trie = self.tries[model]
+        # Find longest prefix using binary search
+        low, high = 0, len(key)
+        while low < high:
+            mid = (low + high + 1) // 2
+            if trie.has_node(key[:mid]) > 0:
+                low = mid
+            else:
+                high = mid - 1
+
+        return low
+
     def get_fraction_of_input_cached(
         self, tokenized_input: list[int], model: str
     ) -> float:
@@ -45,16 +58,17 @@ class ModelCacheTries(StoreModel):
         if model not in self.tries:
             return 0.0
 
-        trie = self.tries[model]
         key = _get_trie_key(tokenized_input)
+        # print("\n key:", key)
+        # if len(key) == 9:
+        #     import pdb
 
-        print(f"{tokenized_input=}")
-        print(f"{key=}")
-        print(trie)
-        longest_prefix = trie.longest_prefix(key).key
-        len_longest_prefix = len(longest_prefix) if longest_prefix is not None else 0
+        #     pdb.set_trace()
+        # longest_prefix = trie.longest_prefix(key).key
+        # print(" longest_prefix:", longest_prefix)
+        # len_longest_prefix = len(longest_prefix) if longest_prefix is not None else 0
 
-        return len_longest_prefix / len(key)
+        return self._len_longest_prefix(key, model) / len(key)
 
 
 class PerfectCacheUsage(StoreModel):
