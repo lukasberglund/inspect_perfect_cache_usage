@@ -18,20 +18,73 @@ import datrie
 # Encoding used by gpt-5
 tokenizer = tiktoken.get_encoding("o200k_base")
 
+# Hard-coded valid Unicode ranges (excluding surrogates and non-characters)
+VALID_UNICODE_RANGES = [
+    # Basic Multilingual Plane (BMP) - before surrogates
+    ("\u0020", "\ud7ff"),  # 55,296 characters
+    # Basic Multilingual Plane (BMP) - after surrogates
+    ("\ue000", "\ufffd"),  # 8,190 characters (excludes U+FFFE, U+FFFF non-characters)
+    # # Supplementary Multilingual Plane (SMP)
+    ("\U00010000", "\U0001fffd"),  # 65,534 characters (excludes U+1FFFE, U+1FFFF)
+    # Supplementary Ideographic Plane (SIP)
+    ("\U00020000", "\U0002fffd"),  # 65,534 characters (excludes U+2FFFE, U+2FFFF)
+    # Tertiary Ideographic Plane (TIP)
+    ("\U00030000", "\U0003fffd"),  # 65,534 characters (excludes U+3FFFE, U+3FFFF)
+]
+# RANGE =
 
-def _int_to_chr(num):
+# Total valid characters: 1,111,998 out of 1,114,112 possible codepoints
+# Excluded: 2,048 surrogates + 66 non-characters = 2,114 invalid codepoints
+
+
+def _int_to_chr(num, valid_ranges=VALID_UNICODE_RANGES):
     """
-    Convert an integer to a Unicode character.
+    Convert an integer to a Unicode character using specified valid ranges.
 
     Args:
-        num: Integer to convert (0 to 1048575)
+        num: Integer to convert (0 to total_valid_chars - 1)
+        valid_ranges: List of tuples (start_char, end_char) defining valid Unicode ranges
+                     e.g. [('A', 'Z'), ('a', 'z'), ('0', '9')]
 
     Returns:
-        Single Unicode character
+        Single Unicode character from the valid ranges
+
+    Raises:
+        AssertionError: If num is out of range or ranges are invalid
+        ValueError: If range tuples are malformed
     """
-    # Maximum valid: 0x10FFFF - 0x10000 = 0xFFFFF = 1,048,575
-    assert 0 <= num <= 1048575, f"Integer {num} out of range (0-1048575)"
-    return chr(0x10000 + num)
+    # Validate and convert ranges to codepoint tuples
+    codepoint_ranges = []
+    total_chars = 0
+
+    for i, range_tuple in enumerate(valid_ranges):
+        if len(range_tuple) != 2:
+            raise ValueError(f"Range {i} must be a tuple of (start_char, end_char)")
+
+        start_char, end_char = range_tuple
+        start_cp = ord(start_char)
+        end_cp = ord(end_char)
+
+        if start_cp > end_cp:
+            raise ValueError(
+                f"Range {i}: start '{start_char}' (U+{start_cp:04X}) > end '{end_char}' (U+{end_cp:04X})"
+            )
+
+        range_size = end_cp - start_cp + 1
+        codepoint_ranges.append((start_cp, end_cp, range_size))
+        total_chars += range_size
+
+    # Validate input number
+    assert 0 <= num < total_chars, f"Integer {num} out of range (0-{total_chars - 1})"
+
+    # Find which range the number falls into
+    current_offset = 0
+    for start_cp, end_cp, range_size in codepoint_ranges:
+        if num < current_offset + range_size:
+            # Found the correct range
+            position_in_range = num - current_offset
+            return chr(start_cp + position_in_range)
+        current_offset += range_size
 
 
 def _get_trie_key(tokenized_input: list[int]) -> str:
@@ -39,14 +92,12 @@ def _get_trie_key(tokenized_input: list[int]) -> str:
     return "".join(_int_to_chr(t) for t in tokenized_input)
 
 
-class CacheTries(StoreModel):
+class ModelCacheTries(StoreModel):
     tries: dict[str, datrie.Trie] = {}
 
     def insert_model_input(self, tokenized_input: list[int], model: str) -> None:
         if model not in self.tries:
-            self.tries[model] = datrie.Trie(
-                ranges=[(_int_to_chr(0), _int_to_chr(tokenizer.n_vocab))]
-            )
+            self.tries[model] = datrie.Trie(ranges=VALID_UNICODE_RANGES)
 
         trie = self.tries[model]
         key = _get_trie_key(tokenized_input)
@@ -62,6 +113,12 @@ class CacheTries(StoreModel):
         trie = self.tries[model]
         key = _get_trie_key(tokenized_input)
 
+        print(f"{tokenized_input=}")
+        print(f"{key=}")
+        print(trie)
+        # import pdb
+
+        # pdb.set_trace()
         return len(trie.longest_prefix(key)) / len(key)
 
 
@@ -126,7 +183,10 @@ def tokenize_chat_message(message: ChatMessage) -> list[int]:
 
     # Use index to convert role to an integer. We assume that models tokenize all roles as a single
     # unique token. This will overlap with the text tokenization, but that's not a big deal since the role will always be at the start of the message in our tokenization scheme.
-    supported_roles = [message_type().role for message_type in supported_types]
+    supported_roles = [
+        message_type(content="").role for message_type in supported_types
+    ]
+    assert message.role in supported_roles, f"Unsupported role: {message.role}"
     tokenized_role = [supported_roles.index(message.role)]
 
     # XXX: currently we ignore content that isn't text (e.g. images, videos). We should change this
@@ -143,7 +203,7 @@ def tokenize_chat_message(message: ChatMessage) -> list[int]:
         return tokenizer.encode(str_to_tokenize)
 
     tokenized_tool_calls = (
-        itertools.chain(*[tokenize_tool_call(tc) for tc in message.tool_calls])
+        list(itertools.chain(*[tokenize_tool_call(tc) for tc in message.tool_calls]))
         if isinstance(message, ChatMessageAssistant) and message.tool_calls is not None
         else []
     )
@@ -157,12 +217,17 @@ def tokenize_chat_message(message: ChatMessage) -> list[int]:
     return tokenized_role + tokenized_text + tokenized_tool_calls + tokenized_error
 
 
-@hooks(name="perfect_cache_usage_hook")
+@hooks(
+    name="perfect_cache_usage_hook",
+    description="Tracks perfect cache usage based on model inputs and outputs",
+)
 class PerfectCacheUsageHook(Hooks):
     async def on_model_usage(self, data: ModelUsageData) -> None:
         ## Get current state from store
         sample_store = store()
-        cache_tries: CacheTries = sample_store.get("_cache_trie")
+        model_caches: ModelCacheTries = sample_store.get(
+            "_cache_trie", ModelCacheTries()
+        )
         current_perfect_cache_usage: PerfectCacheUsage = sample_store.get(
             "perfect_cache_usage", PerfectCacheUsage()
         )
@@ -171,8 +236,8 @@ class PerfectCacheUsageHook(Hooks):
         input_messages, model_output = get_last_model_input_and_output()
         assert data.usage == model_output.usage and data.model == model_output.model
 
-        input_tokenized = itertools.chain(
-            *[tokenize_chat_message(m) for m in input_messages]
+        input_tokenized = list(
+            itertools.chain(*[tokenize_chat_message(m) for m in input_messages])
         )
 
         ## Calculate tokens read from and written to perfect cache
@@ -185,7 +250,7 @@ class PerfectCacheUsageHook(Hooks):
         # this would bias the cache usage upwards. Instead we calculate the fraction of input
         # that is cached (300/500 = 60%) and then apply that fraction to the actual input token count
         # (60% of 400 = 240 tokens cached).
-        fraction_of_input_cached = cache_tries.get_fraction_of_input_cached(
+        fraction_of_input_cached = model_caches.get_fraction_of_input_cached(
             input_tokenized, model_output.model
         )
         cache_read_tokens = int(
@@ -199,8 +264,8 @@ class PerfectCacheUsageHook(Hooks):
         )
 
         ## Insert the input into the cache tries
-        cache_tries.insert_model_input(input_tokenized, model_output.model)
-        sample_store.set("_cache_trie", cache_tries)
+        model_caches.insert_model_input(input_tokenized, model_output.model)
+        sample_store.set("_cache_trie", model_caches)
 
         transcript().info(
             f"""

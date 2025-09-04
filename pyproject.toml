@@ -6,9 +6,14 @@ requires-python = ">=3.12"
 dependencies = [
     "datrie>=0.8.3",
     "inspect-ai",
+    "pytest>=8.4.2",
     "tiktoken>=0.11.0",
     "tqdm>=4.67.1",
 ]
 
 [project.entry-points.inspect_ai]
 perfect_cache_usage = "perfect_cache_usage._registry"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

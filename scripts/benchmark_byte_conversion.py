@@ -1,7 +1,7 @@
 import time
 import random
 import sys
-from inspect_perfect_cache_usage.hook import _get_trie_key
+from perfect_cache_usage.hook import _get_trie_key
 import tqdm
 
 # Test data - lists of integers of varying sizes
