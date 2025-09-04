@@ -13,91 +13,26 @@ from inspect_ai.tool import ToolCall
 from inspect_ai.util import store
 from inspect_ai.util import StoreModel
 import tiktoken
-import datrie
+import pygtrie
 
 # Encoding used by gpt-5
 tokenizer = tiktoken.get_encoding("o200k_base")
 
-# Hard-coded valid Unicode ranges (excluding surrogates and non-characters)
-VALID_UNICODE_RANGES = [
-    # Basic Multilingual Plane (BMP) - before surrogates
-    ("\u0020", "\ud7ff"),  # 55,296 characters
-    # Basic Multilingual Plane (BMP) - after surrogates
-    ("\ue000", "\ufffd"),  # 8,190 characters (excludes U+FFFE, U+FFFF non-characters)
-    # # Supplementary Multilingual Plane (SMP)
-    ("\U00010000", "\U0001fffd"),  # 65,534 characters (excludes U+1FFFE, U+1FFFF)
-    # Supplementary Ideographic Plane (SIP)
-    ("\U00020000", "\U0002fffd"),  # 65,534 characters (excludes U+2FFFE, U+2FFFF)
-    # Tertiary Ideographic Plane (TIP)
-    ("\U00030000", "\U0003fffd"),  # 65,534 characters (excludes U+3FFFE, U+3FFFF)
-]
-# RANGE =
 
-# Total valid characters: 1,111,998 out of 1,114,112 possible codepoints
-# Excluded: 2,048 surrogates + 66 non-characters = 2,114 invalid codepoints
-
-
-def _int_to_chr(num, valid_ranges=VALID_UNICODE_RANGES):
-    """
-    Convert an integer to a Unicode character using specified valid ranges.
-
-    Args:
-        num: Integer to convert (0 to total_valid_chars - 1)
-        valid_ranges: List of tuples (start_char, end_char) defining valid Unicode ranges
-                     e.g. [('A', 'Z'), ('a', 'z'), ('0', '9')]
-
-    Returns:
-        Single Unicode character from the valid ranges
-
-    Raises:
-        AssertionError: If num is out of range or ranges are invalid
-        ValueError: If range tuples are malformed
-    """
-    # Validate and convert ranges to codepoint tuples
-    codepoint_ranges = []
-    total_chars = 0
-
-    for i, range_tuple in enumerate(valid_ranges):
-        if len(range_tuple) != 2:
-            raise ValueError(f"Range {i} must be a tuple of (start_char, end_char)")
-
-        start_char, end_char = range_tuple
-        start_cp = ord(start_char)
-        end_cp = ord(end_char)
-
-        if start_cp > end_cp:
-            raise ValueError(
-                f"Range {i}: start '{start_char}' (U+{start_cp:04X}) > end '{end_char}' (U+{end_cp:04X})"
-            )
-
-        range_size = end_cp - start_cp + 1
-        codepoint_ranges.append((start_cp, end_cp, range_size))
-        total_chars += range_size
-
-    # Validate input number
-    assert 0 <= num < total_chars, f"Integer {num} out of range (0-{total_chars - 1})"
-
-    # Find which range the number falls into
-    current_offset = 0
-    for start_cp, end_cp, range_size in codepoint_ranges:
-        if num < current_offset + range_size:
-            # Found the correct range
-            position_in_range = num - current_offset
-            return chr(start_cp + position_in_range)
-        current_offset += range_size
-
-
-def _get_trie_key(tokenized_input: list[int]) -> str:
-    # datrie only supports unicode characters, so we convert each integer token to unicode
-    return "".join(_int_to_chr(t) for t in tokenized_input)
+def _get_trie_key(tokenized_input: list[int], chunk_size: int = 1000) -> list[int]:
+    # Compress key size by 1000x by splitting key into chunks and hashing them. This guarantees that we will be within 1000 tokens of correct hash amount
+    return [
+        hash(tuple(tokenized_input[i : i + chunk_size]))
+        for i in range(0, len(tokenized_input), chunk_size)
+    ]
 
 
 class ModelCacheTries(StoreModel):
-    tries: dict[str, datrie.Trie] = {}
+    tries: dict[str, pygtrie.Trie] = {}
 
     def insert_model_input(self, tokenized_input: list[int], model: str) -> None:
         if model not in self.tries:
-            self.tries[model] = datrie.Trie(ranges=VALID_UNICODE_RANGES)
+            self.tries[model] = pygtrie.Trie()
 
         trie = self.tries[model]
         key = _get_trie_key(tokenized_input)
@@ -116,10 +51,10 @@ class ModelCacheTries(StoreModel):
         print(f"{tokenized_input=}")
         print(f"{key=}")
         print(trie)
-        # import pdb
+        longest_prefix = trie.longest_prefix(key).key
+        len_longest_prefix = len(longest_prefix) if longest_prefix is not None else 0
 
-        # pdb.set_trace()
-        return len(trie.longest_prefix(key)) / len(key)
+        return len_longest_prefix / len(key)
 
 
 class PerfectCacheUsage(StoreModel):
