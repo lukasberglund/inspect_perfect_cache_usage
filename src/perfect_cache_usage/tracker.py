@@ -69,8 +69,7 @@ class TrieUsageTracker(StoreModel):
         print("len_longest_prefix: " + str(len_longest_prefix))
 
         if message_hashes[:len_longest_prefix] in self.tries[model]:
-            # If we have already sent the prefix as an API request,
-            # just return the recorded number of tokens
+            # If we already recorded this prefix, then return the recorded number of tokens
             return self.tries[model][message_hashes[:len_longest_prefix]]
 
         else:

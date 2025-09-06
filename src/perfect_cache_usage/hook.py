@@ -31,11 +31,7 @@ def get_last_model_input_output_and_tools() -> tuple[
     description="Tracks perfect cache usage based on model inputs and outputs",
 )
 class PerfectCacheUsageHook(Hooks):
-    """Hook to track perfect cache usage based on model inputs and outputs.
-
-    Limitation: For performance reasons, we chunk the input into 100 token chunks and hash each chunk.
-    This means that we can be off by up to 100 tokens in our cache usage calculation.
-    """
+    """Hook to track perfect cache usage based on model inputs and outputs."""
 
     async def on_model_usage(self, data: ModelUsageData) -> None:
         ## Get current state from store
@@ -94,15 +90,3 @@ Perfect Cache Usage Updated for model {model_output.model}:
         usage_tracker.insert_model_input(
             model, input_messages, tools, total_input_tokens
         )
-
-
-if __name__ == "__main__":
-    multi_model_usage = MultiModelPerfectCacheUsage()
-    multi_model_usage.model_usages["gpt-4"] = PerfectCacheUsage(
-        cache_read_tokens=10, cache_write_tokens=20, output_tokens=30
-    )
-    print(multi_model_usage)
-    multi_model_usage.model_usages["gpt-4"] = PerfectCacheUsage(
-        cache_read_tokens=999, cache_write_tokens=999, output_tokens=999
-    )
-    print(multi_model_usage)
