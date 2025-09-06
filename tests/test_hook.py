@@ -8,7 +8,6 @@ from inspect_ai.model import (
 from inspect_ai.solver import Generate, TaskState, solver
 import inspect_ai.model
 from inspect_ai.tool import ToolInfo
-from inspect_ai.model
 
 from perfect_cache_usage.hook import _MULTI_MODEL_PERFECT_CACHE_USAGE_STORE_KEY
 

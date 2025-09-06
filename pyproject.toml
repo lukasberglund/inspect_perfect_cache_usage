@@ -4,13 +4,11 @@ version = "1.0.0"
 description = "Hook for tracking model usage assuming perfect caching."
 requires-python = ">=3.12"
 dependencies = [
-    "datrie>=0.8.3",
     "inspect-ai",
     "jsonpath-ng>=1.7.0",
     "pygtrie>=2.5.0",
     "pytest>=8.4.2",
     "tiktoken>=0.11.0",
-    "tqdm>=4.67.1",
 ]
 
 [project.entry-points.inspect_ai]

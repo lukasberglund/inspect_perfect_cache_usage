@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import json
 import collections
-from typing import Annotated, DefaultDict
 
 from inspect_ai.tool import ToolInfo
 import jsonpath_ng
@@ -15,7 +14,6 @@ from inspect_ai.model import (
     ChatMessageSystem,
     ChatMessageTool,
     ChatMessageUser,
-    ContentReasoning,
 )
 from inspect_ai.util import StoreModel
 from pydantic import Field, BaseModel
