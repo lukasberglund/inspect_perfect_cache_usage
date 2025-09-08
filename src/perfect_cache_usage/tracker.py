@@ -29,21 +29,6 @@ class TrieUsageTracker(StoreModel):
         default_factory=lambda: collections.defaultdict(pygtrie.Trie)
     )
 
-    def _get_message_hashes(
-        self, messages: list[ChatMessage], tools: list[ToolInfo]
-    ) -> tuple[str]:
-        message_hashes = tuple(hash_chat_message(m) for m in messages)
-        if len(tools) > 0:
-            tool_dicts = [tool.model_dump() for tool in tools]
-            tool_first_message_hash: str = hashlib.sha256(
-                (json.dumps(tool_dicts, sort_keys=True) + message_hashes[0]).encode()
-            ).hexdigest()
-
-            # use tool hash to modify the hash of the first message
-            message_hashes = (tool_first_message_hash,) + message_hashes[1:]
-
-        return message_hashes
-
     def insert_model_input(
         self,
         model: str,
@@ -78,6 +63,22 @@ class TrieUsageTracker(StoreModel):
             frac_cached = sum(token_counts[:len_longest_prefix]) / sum(token_counts)
 
             return int(frac_cached * num_tokens)
+
+    def _get_message_hashes(
+        self, messages: list[ChatMessage], tools: list[ToolInfo]
+    ) -> tuple[str]:
+        message_hashes = tuple(hash_chat_message(m) for m in messages)
+        if len(tools) > 0:
+            tool_dicts = [tool.model_dump() for tool in tools]
+            tool_first_message_hash: str = hashlib.sha256(
+                (json.dumps(tool_dicts, sort_keys=True) + message_hashes[0]).encode()
+            ).hexdigest()
+
+            # Using different tools typically invalidates the whole conversation,
+            # so we use the tool hash to modify the hash of the first message
+            message_hashes = (tool_first_message_hash,) + message_hashes[1:]
+
+        return message_hashes
 
     def _len_longest_prefix(self, key: tuple[int], model: str) -> int:
         trie = self.tries[model]
@@ -114,12 +115,14 @@ def _json_str_of_chat_message(message: ChatMessage) -> str:
     keys_to_include = [
         "content",
         "role",
+        # Used by ChatMessageAssistant
         "tool_calls[*].function",
         "tool_calls[*].arguments",
-        "tool_call_id[*]",
-        "tool_call_id",
+        "tool_calls[*].id",
+        # Used by ChatMessageTool
         "error.type",
         "error.message",
+        "function",
     ]
 
     values = []
