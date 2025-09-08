@@ -1,6 +1,6 @@
 from inspect_ai.hooks import Hooks, ModelUsageData, hooks
 from inspect_ai.log import ModelEvent, transcript
-from inspect_ai.model import ChatMessage, ModelOutput
+from inspect_ai.model import ChatMessage, ContentReasoning, ModelOutput
 from inspect_ai.tool import ToolInfo
 from inspect_ai.util import store
 
@@ -90,3 +90,23 @@ Perfect Cache Usage Updated for model {model_output.model}:
         usage_tracker.insert_model_input(
             model, input_messages, tools, total_input_tokens
         )
+
+        output_content = model_output.choices[0].message.content
+        reasoning_blocks = [
+            content
+            for content in (output_content if isinstance(output_content, list) else [])
+            if isinstance(content, ContentReasoning)
+        ]
+        if any(content.redacted for content in reasoning_blocks):
+            assert all(content.redacted for content in reasoning_blocks), (
+                "Functionality to handle mixed redacted and non-redacted reasoning content not implemented"
+            )
+            assert (
+                model_output.usage.reasoning_tokens is not None
+                and model_output.usage.reasoning_tokens > 0
+            ), (
+                "Model output reasoning tokens should be set if reasoning content is redacted"
+            )
+            usage_tracker.num_redacted_reasoning_tokens_in_message[
+                model_output.choices[0].message.id
+            ] = model_output.usage.reasoning_tokens

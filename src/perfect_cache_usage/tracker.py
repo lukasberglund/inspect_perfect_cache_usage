@@ -14,6 +14,7 @@ from inspect_ai.model import (
     ChatMessageSystem,
     ChatMessageTool,
     ChatMessageUser,
+    ContentReasoning,
 )
 from inspect_ai.util import StoreModel
 from pydantic import Field, BaseModel
@@ -27,6 +28,11 @@ class TrieUsageTracker(StoreModel):
     # Each trie maps a tuple[str] for message hashes to the number of API-reported input tokens for that request.
     tries: dict[str, pygtrie.Trie] = Field(
         default_factory=lambda: collections.defaultdict(pygtrie.Trie)
+    )
+    # Used to track the number of tokens in reasoning content that has been redacted
+    # Maps message_id -> number of tokens in redacted reasoning content
+    num_redacted_reasoning_tokens_in_message: dict[str, int] = Field(
+        default_factory=dict
     )
 
     def insert_model_input(
@@ -51,7 +57,6 @@ class TrieUsageTracker(StoreModel):
 
         # trie stores lists of hashes that have been sent to the api before
         len_longest_prefix = self._len_longest_prefix(message_hashes, model)
-        print("len_longest_prefix: " + str(len_longest_prefix))
 
         if message_hashes[:len_longest_prefix] in self.tries[model]:
             # If we already recorded this prefix, then return the recorded number of tokens
@@ -59,7 +64,9 @@ class TrieUsageTracker(StoreModel):
 
         else:
             # Otherwise, estimate the number of cached tokens using a heuristic
-            token_counts = [estimate_message_num_tokens(m) for m in input_messages]
+            token_counts = [
+                self._estimate_message_num_tokens(m) for m in input_messages
+            ]
             frac_cached = sum(token_counts[:len_longest_prefix]) / sum(token_counts)
 
             return int(frac_cached * num_tokens)
@@ -98,6 +105,48 @@ class TrieUsageTracker(StoreModel):
 
         return lo
 
+    def _estimate_message_num_tokens(self, message: ChatMessage) -> int:
+        """
+        Returns the estimated number of tokens in message.
+
+        WARNING: The returned value should only be used to compare the *relative* sizes of messages,
+                since we do not do proper chat-template rendering of the message.
+
+        Estimates are computed using the OpenAI o200k_base tokenizer (GPT-5 tokenizer).
+        """
+        content_blocks = message.content if isinstance(message.content, list) else []
+        if any(
+            isinstance(content, ContentReasoning) and content.redacted
+            for content in content_blocks
+        ):
+            assert all(
+                not isinstance(content, ContentReasoning) or content.redacted
+                for content in content_blocks
+            ), (
+                "Functionality to handle mixed redacted and non-redacted reasoning blocks is not implemented"
+            )
+            redacted_reasoning_tokens = (
+                self.num_redacted_reasoning_tokens_in_message.get(message.id)
+            )
+            assert redacted_reasoning_tokens is not None, (
+                "Redacted reasoning length should be tracked if redacted reasoning content is present"
+            )
+            # Filter out reasoning content blocks
+            message = message.model_copy(
+                update=dict(
+                    content=[
+                        c
+                        for c in content_blocks
+                        if not (isinstance(c, ContentReasoning) and c.redacted)
+                    ]
+                )
+            )
+        else:
+            redacted_reasoning_tokens = 0
+
+        json_str = _json_str_of_chat_message(message)
+        return len(_REFERENCE_TOKENIZER.encode(json_str)) + redacted_reasoning_tokens
+
 
 def _json_str_of_chat_message(message: ChatMessage) -> str:
     supported_types = set(
@@ -113,7 +162,19 @@ def _json_str_of_chat_message(message: ChatMessage) -> str:
 
     # Note: we exclude ["tool_calls[*].parse_error"] because we don't think it is shown to the model.
     keys_to_include = [
-        "content",
+        "content[*].text",
+        "content[*].citations",
+        "content[*].reasoning",
+        "content[*].image",
+        "content[*].audio",
+        "content[*].video",
+        "content[*].data",
+        "content[*].tool_type",
+        "content[*].name",
+        "content[*].context",
+        "content[*].arguments",
+        "content[*].result",
+        "content[*].error",
         "role",
         # Used by ChatMessageAssistant
         "tool_calls[*].function",
@@ -130,6 +191,14 @@ def _json_str_of_chat_message(message: ChatMessage) -> str:
         results = jsonpath_ng.parse(key).find(message_dict)
         values.extend([match.value for match in results])
 
+    # If content is a string, include it directly, because I don't know of a way to extract it using jsonpath_ng without extracting the whole object if it's a list.
+    if isinstance(message.content, str):
+        values.append(message.content)
+    # Remove null values
+    values = [
+        v for v in values if v is not None and not (isinstance(v, list) and len(v) == 0)
+    ]
+
     # This is deterministic (https://stackoverflow.com/a/22003440).
     return json.dumps(
         values,
@@ -145,19 +214,6 @@ def hash_chat_message(message: ChatMessage) -> str:
     # We use sha256 to get stable hashes which makes hashes reproducible across runs.
     # This makes things easier to debug.
     return hashlib.sha256(json_str.encode()).hexdigest()
-
-
-def estimate_message_num_tokens(message: ChatMessage) -> int:
-    """
-    Returns the estimated number of tokens in message.
-
-    WARNING: The returned value should only be used to compare the *relative* sizes of messages,
-             since we do not do proper chat-template rendering of the message.
-
-    Estimates are computed using the OpenAI o200k_base tokenizer (GPT-5 tokenizer).
-    """
-    json_str = _json_str_of_chat_message(message)
-    return len(_REFERENCE_TOKENIZER.encode(json_str))
 
 
 class PerfectCacheUsage(BaseModel):
